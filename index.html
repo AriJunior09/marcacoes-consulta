@@ -83,7 +83,7 @@ header{gap:10px}header .logo{height:32px}header b{font-size:14px}header small{di
 <datalist id="lm"></datalist><datalist id="lr"></datalist>
 <div class="w"><table><thead><tr><th>MARCA</th><th>REFERÊNCIA</th><th>COR</th><th>MARCAÇÃO</th><th>CADASTRO</th></tr></thead><tbody id="t"></tbody></table></div>
 <div class="i"><span id="inf"></span><button id="mais" hidden>Mostrar mais</button></div></div></main>
-<footer>Desenvolvido por: Ari Junior - v1.8.7</footer>
+<footer>Desenvolvido por: Ari Junior - v1.8.8</footer>
 <button id="fab" aria-label="Ler etiqueta com a câmera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
 <div id="cam" role="dialog" aria-label="Ler etiqueta">
 <video id="vid" playsinline muted autoplay></video>
@@ -117,14 +117,16 @@ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff
 $("sync").textContent=GERADO?"✓ Banco acessível · atualização recebida em: "+GERADO:"Modo demonstração — os dados reais aparecem após Atualizar página no programa";
 if(!GERADO)$("sync").className="w";
 opcoes();render();
-/* ===== Leitura de etiqueta pela câmera (v1.8.7) ===== */
+/* ===== Leitura de etiqueta pela câmera (v1.8.8) ===== */
 (()=>{
 const kc=s=>sa(String(s)).toUpperCase().replace(/[^A-Z0-9]+/g," ").trim();
 const porRef=new Map();
 for(const r of base){const k=kr(r[1]);if(!porRef.has(k))porRef.set(k,[]);porRef.get(k).push(r)}
+const marcasK=[...new Set(base.map(r=>km(r[0])))].filter(m=>m.length>=4);
 const IC_CAM='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const IC_VOLTA='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 const IC_ALERTA='<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#B91C1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>';
+const CONF_MIN=70; /* certeza mínima (0-100) do leitor no número da referência */
 
 /* --- reconhecimento: usa as referências cadastradas como dicionário --- */
 function lev(a,b){if(Math.abs(a.length-b.length)>2)return 9;const d=[];for(let j=0;j<=b.length;j++)d[j]=j;
@@ -145,29 +147,47 @@ function escolherCor(rows,pal){const s=rows.map(r=>({r,p:pontuaCor(r[2],pal)})).
 function grupos(refsK,tk){const out=[];for(const k of refsK){const rows=porRef.get(k);if(!rows)continue;
  for(const m of new Set(rows.map(r=>r[0]))){const mk=km(m);out.push({k,ref:rows[0][1],marca:m,rows:rows.filter(r=>r[0]===m),score:k.length+(mk.length>=3&&tk.includes(mk)?20:0)})}}
  return out.sort((a,b)=>b.score-a.score)}
-function parecidas(cands){const out=new Set();for(const c of cands){if(c.length<5||!/\d/.test(c))continue;
- for(const k of porRef.keys())if(Math.abs(k.length-c.length)<=1&&lev(c,k)<=1)out.add(k);if(out.size>=6)break}return[...out]}
+/* tipo: ok | marcas (mesma ref em várias marcas) | duvida | nada */
 function identificar(txt){const cands=candidatos(txt),pal=palavrasDe(txt),tk=km(String(txt));
  const gs=grupos([...cands].filter(k=>porRef.has(k)),tk);
- if(!gs.length){const pr=grupos(parecidas(cands),tk).slice(0,6);
-  const palp=sa(String(txt)).toUpperCase().split(/\s+/).map(w=>w.replace(/[^A-Z0-9]/g,"")).filter(w=>w.length>=4&&(w.match(/\d/g)||[]).length>=w.length*.7).sort((a,b)=>b.length-a.length)[0]||"";
-  return{tipo:pr.length?"incerto":"nada",lido:palp,opcoes:pr,pal}}
+ if(!gs.length)return{tipo:"nada",pal,tk};
  const top=gs.filter(g=>g.score===gs[0].score);
- if(top.length>1)return{tipo:"incerto",lido:top[0].ref,opcoes:gs.slice(0,6),pal};
- const g=gs[0];return{tipo:"ok",g,cor:escolherCor(g.rows,pal),pal}}
-window.__leitura={identificar,candidatos,mostrar};
+ if(top.length>1)return new Set(top.map(g=>g.k)).size===1?{tipo:"marcas",g:top[0],opcoes:top,pal,tk}:{tipo:"duvida",pal,tk};
+ const g=gs[0];return{tipo:"ok",g,cor:escolherCor(g.rows,pal),pal,tk}}
+/* a cor lida não existe nesta ref, mas existe certinha numa ref de número quase igual: leitura suspeita */
+function vizinhaComCor(g,pal){for(const [k,rows] of porRef){if(k===g.k||k.length!==g.k.length||lev(k,g.k)!==1)continue;
+ for(const r of rows){const p=pontuaCor(r[2],pal);if(p[0]>=1&&p[1]===1)return true}}return false}
+/* a etiqueta traz o nome de outra marca e não o desta ref: leitura suspeita */
+function outraMarca(g,tk){const mk=km(g.marca);if(mk.length>=3&&tk.includes(mk))return false;return marcasK.some(m=>m!==mk&&tk.includes(m))}
+function palavrasDaRef(k,words){return(words||[]).filter(w=>{const c=candidatos(w.text);if(c.has(k))return true;const wk=kr(w.text);return wk.length>=4&&k.startsWith(wk)})}
+function decidir(d1,d2){const a=identificar(d1.text),b=identificar(d2.text);
+ const bons=[a,b].filter(r=>r.tipo==="ok"||r.tipo==="marcas");
+ if(!bons.length)return{tipo:[a,b].some(r=>r.tipo==="duvida")?"duvida":"nada"};
+ if(bons.length===2&&(a.g.k!==b.g.k||a.tipo!==b.tipo||(a.tipo==="ok"&&a.g.marca!==b.g.marca)))return{tipo:"duvida"};
+ const r=bons[0],k=r.g.k;
+ const ws1=palavrasDaRef(k,d1.words),ws2=palavrasDaRef(k,d2.words);
+ const conf=Math.max(ws1.length?Math.min(...ws1.map(w=>w.confidence)):-1,ws2.length?Math.min(...ws2.map(w=>w.confidence)):-1);
+ if(conf>=0&&conf<CONF_MIN)return{tipo:"duvida"};
+ const pal=palavrasDe(d1.text+"\n"+d2.text),tk=km(d1.text+" "+d2.text);
+ r.caixas=(ws1.length?ws1:ws2).map(w=>w.bbox);
+ if(r.tipo==="marcas")return r;
+ if(outraMarca(r.g,tk))return{tipo:"duvida"};
+ r.cor=escolherCor(r.g.rows,pal);
+ if(!r.cor&&vizinhaComCor(r.g,pal))return{tipo:"duvida"};
+ return r}
+window.__leitura={identificar,candidatos,decidir,mostrar};
 
 /* --- câmera --- */
-let stream=null,aberto=false,ocr=null,ultimaFoto="",ultimo=null,atual=null,opcoesAtuais=[],lanternaOn=false;
+let stream=null,aberto=false,ocr=null,foto=null,atual=null,opcoesAtuais=[],lanternaOn=false,leitura=null;
 const cam=$("cam"),vid=$("vid"),tela=$("tela");
 function carregarOCR(){if(!ocr)ocr=new Promise((ok,err)=>{const fim=()=>Tesseract.createWorker("eng").then(ok,err);
   if(window.Tesseract)return fim();const s=document.createElement("script");
-  s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";s.onload=fim;s.onerror=()=>err(new Error("rede"));document.head.appendChild(s)})
+  s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";s.onload=fim;s.onerror=()=>err(new Error("rede"));document.head.appendChild(s)})
   .catch(e=>{ocr=null;throw e});return ocr}
 function pararCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}vid.srcObject=null;cam.classList.remove("on");lanternaOn=false}
 async function abrirCamera(){
  if(!aberto){history.pushState({camera:1},"");aberto=true}
- $("fab").hidden=true;tela.classList.remove("on");ultimaFoto="";
+ $("fab").hidden=true;tela.classList.remove("on");foto=null;leitura=null;
  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
   mostrarErro("A câmera só funciona abrindo a página pelo link (https). Peça o link ao setor responsável.");return}
  cam.classList.add("on");carregarOCR().catch(()=>{});
@@ -189,57 +209,79 @@ function recorte(){const VW=vid.videoWidth,VH=vid.videoHeight;if(!VW)return null
  for(let i=0;i<d.length;i+=4){const y=(d[i]*299+d[i+1]*587+d[i+2]*114)/1000;d[i]=y;if(i%40===0){if(y<lo)lo=y;if(y>hi)hi=y}}
  const k=hi-lo>40?255/(hi-lo):1;for(let i=0;i<d.length;i+=4){const v=Math.max(0,Math.min(255,(d[i]-lo)*k));d[i]=d[i+1]=d[i+2]=v}
  x.putImageData(im,0,0);return c}
-$("disp").onclick=async()=>{const c=recorte();if(!c)return;ultimaFoto=c.toDataURL("image/jpeg",.6);pararCamera();lendo();
- try{const w=await carregarOCR();const t=(await w.recognize(c)).data.text;let r=identificar(t);
-  if(r.tipo!=="ok"&&aberto){await w.setParameters({tessedit_pageseg_mode:"11"});const t2=(await w.recognize(c)).data.text;
-   await w.setParameters({tessedit_pageseg_mode:"3"});const r2=identificar(t+"\n"+t2);if(r2.tipo==="ok"||r.tipo==="nada")r=r2}
-  if(aberto)mostrar(r)}
+/* foto só na memória, com o número lido marcado em amarelo */
+function fotoMarcada(caixas){if(!foto)return"";const W=foto.width,f=Math.min(1,900/W),c=document.createElement("canvas");
+ c.width=Math.round(W*f);c.height=Math.round(foto.height*f);const x=c.getContext("2d");x.drawImage(foto,0,0,c.width,c.height);
+ x.fillStyle="rgba(250,204,21,.35)";x.strokeStyle="#EAB308";x.lineWidth=4;
+ for(const b of caixas||[]){const p=8;x.fillRect((b.x0-p)*f,(b.y0-p)*f,(b.x1-b.x0+2*p)*f,(b.y1-b.y0+2*p)*f);x.strokeRect((b.x0-p)*f,(b.y0-p)*f,(b.x1-b.x0+2*p)*f,(b.y1-b.y0+2*p)*f)}
+ return c.toDataURL("image/jpeg",.7)}
+function blocoFoto(caixas){const u=fotoMarcada(caixas);return u?`<div class="cx" style="padding:10px"><img src="${u}" alt="Foto da etiqueta" style="width:100%;display:block"><div style="font-size:11px;color:var(--mut);margin-top:6px">Foto usada só agora — não fica salva</div></div>`:""}
+$("disp").onclick=async()=>{const c=recorte();if(!c)return;foto=c;pararCamera();lendo();
+ try{const w=await carregarOCR();const d1=(await w.recognize(c)).data;
+  await w.setParameters({tessedit_pageseg_mode:"11"});const d2=(await w.recognize(c)).data;await w.setParameters({tessedit_pageseg_mode:"3"});
+  if(aberto)mostrar(decidir(d1,d2))}
  catch(e){if(aberto)mostrarErro("Não foi possível ler a etiqueta agora. Na primeira vez o celular precisa de internet para baixar o leitor. Tente de novo ou digite a referência.")}};
 
 /* --- telas --- */
 function abrirTela(titulo,html){tela.innerHTML='<div class="tb"><button data-a="voltar" aria-label="Voltar para a consulta">'+IC_VOLTA+'</button>'+esc(titulo)+'</div><div class="tc">'+html+'</div>';
  tela.classList.add("on");tela.scrollTop=0}
 function lendo(){abrirTela("Lendo etiqueta",'<div style="margin:auto;text-align:center"><div class="spin"></div><p style="font-weight:700">Lendo a etiqueta…</p><p class="lab" style="font-weight:400">Na primeira vez pode demorar um pouco mais</p></div>')}
-function mostrar(r){ultimo=r;if(r.tipo==="ok")r.cor?resultado(r.g,r.cor):cores(r.g);else if(r.tipo==="incerto")corrigir(r.lido,r.opcoes);else naoAchado(r.lido)}
+function mostrar(r){leitura=r;if(r.tipo==="ok")conferir(r);
+ else if(r.tipo==="marcas")corrigir(r.g.ref,r.opcoes,"Essa referência existe em mais de uma marca. Toque na marca certa:");
+ else aproximar(r.tipo==="nada"?"Não consegui ler a referência da etiqueta.":"Não tenho certeza da leitura.")}
+function conferir(r){const g=r.g,cor=r.cor;atual=g;
+ abrirTela("Confira com a etiqueta",`${blocoFoto(r.caixas)}
+<div class="cx" style="border-top:4px solid #1D4ED8;padding:18px;text-align:center"><div class="lab">A REFERÊNCIA DA ETIQUETA É ESTA?</div>
+<div style="font-size:44px;font-weight:800;line-height:1.1;color:var(--u);margin-top:8px;word-break:break-all">${esc(g.ref)}</div>
+<div class="sub" style="margin-top:6px">${esc(g.marca)}</div>
+<div style="margin-top:10px;font-size:20px;font-weight:700">${cor?esc(cor[2]):'<span style="font-size:15px;font-weight:600;color:var(--mut)">Cor não identificada</span>'}</div></div>
+<div style="font-size:13px;color:var(--mut);text-align:center">Compare com o número marcado em amarelo na foto.</div>
+<button class="bt" data-a="camera" style="display:flex;align-items:center;justify-content:center;gap:10px">${IC_CAM} Tirar outra foto</button>
+<div class="foot"><button class="bt" data-a="corrigir">Corrigir</button><button class="bp" data-a="confirmar">ESTÁ CERTO</button></div>`)}
+function aproximar(msg){abrirTela("Leitura com dúvida",`${blocoFoto([])}
+<div class="av" style="font-size:15px">${esc(msg)}<br><b>Aproxime mais o celular da etiqueta</b> e tire outra foto.</div>
+<div style="font-size:13px;color:var(--mut)">Dica: a etiqueta deve ocupar o quadro inteiro, com o texto nítido e sem reflexo de luz.</div>
+<div class="foot"><button class="bt" data-a="digitar">Digitar</button><button class="bp" data-a="camera">${IC_CAM} TIRAR OUTRA FOTO</button></div>`)}
 function resultado(g,row){atual=g;const outras=g.rows.filter(x=>x!==row);
  abrirTela("Resultado da leitura",`<div class="cx hero"><span class="tag">ENCONTRADO</span><div class="sub">${esc(g.marca)} · REF ${esc(g.ref)}</div><div class="big">U${row[3]}</div><div class="corg">${esc(row[2])}</div></div>
-<div class="cx lido"><div style="flex:1;min-width:0"><div class="lab">LIDO NA ETIQUETA</div><div style="margin-top:2px">${esc(g.ref)} · ${esc(row[2])}</div></div><button class="bt" data-a="corrigir">Corrigir</button></div>
 ${outras.length?`<div class="out"><div class="lab" style="padding:0 4px 6px">OUTRAS CORES DESTA REFERÊNCIA</div>${outras.map(x=>`<div class="l"><span>${esc(x[2])}</span><b>U${x[3]}</b></div>`).join("")}</div>`:""}
 <button class="bp" data-a="camera" style="margin-top:auto">${IC_CAM} LER OUTRA ETIQUETA</button>`)}
 function cores(g){atual=g;
- abrirTela("Resultado da leitura",`<div class="cx" style="border-top:4px solid #B45309;padding:18px;text-align:center"><div class="sub" style="margin:0">${esc(g.marca)} · REF ${esc(g.ref)}</div><div style="margin-top:8px;font-size:20px;font-weight:700">Qual é a cor da caixa?</div><div style="margin-top:4px;font-size:13px;color:var(--mut)">Achei a referência, mas não consegui ler a cor.</div></div>
+ abrirTela("Resultado da leitura",`<div class="cx" style="border-top:4px solid #B45309;padding:18px;text-align:center"><div class="sub" style="margin:0">${esc(g.marca)} · REF ${esc(g.ref)}</div><div style="margin-top:8px;font-size:20px;font-weight:700">Qual é a cor da caixa?</div><div style="margin-top:4px;font-size:13px;color:var(--mut)">Não consegui ler a cor na etiqueta.</div></div>
 ${g.rows.map((r,i)=>`<button class="opc" data-a="cor" data-i="${i}"><span>${esc(r[2])}</span><b>U${r[3]}</b></button>`).join("")}
-<div style="font-size:12px;color:var(--mut);text-align:center">Toque na cor certa. Se a cor da caixa não estiver aqui, ela não está cadastrada: procure o setor responsável.</div>
-<button class="bt" data-a="camera" style="margin-top:auto;display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px">${IC_CAM} Tirar outra foto</button>`)}
+<div style="font-size:12px;color:var(--mut);text-align:center">Toque na cor certa. Se a cor da caixa não estiver aqui, ela ainda não está cadastrada: procure o setor responsável.</div>
+<button class="bt" data-a="camera" style="margin-top:auto;display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px">${IC_CAM} Ler outra etiqueta</button>`)}
 function corrigir(lido,opcoes,aviso){opcoesAtuais=opcoes||[];
- abrirTela("Confira a leitura",`${ultimaFoto?`<div class="cx" style="padding:10px"><img src="${ultimaFoto}" alt="Foto da etiqueta" style="width:100%;display:block"><div style="font-size:11px;color:var(--mut);margin-top:6px">Foto usada só agora — não fica salva</div></div>`:""}
-<div class="av">${esc(aviso||"Não tenho certeza da leitura. Confira e corrija se precisar.")}</div>
+ abrirTela("Digite a referência",`${blocoFoto(leitura&&leitura.caixas)}
+<div class="av">${esc(aviso||"Digite a referência como está na etiqueta.")}</div>
 <div><label for="cRef">REFERÊNCIA</label><input id="cRef" value="${esc(lido||"")}" autocomplete="off" autocapitalize="characters"></div>
-${opcoesAtuais.length?`<div><div class="lab" style="margin-bottom:6px">PARECIDAS CADASTRADAS</div><div class="chips">${opcoesAtuais.map((o,i)=>`<button class="bt" data-a="chip" data-i="${i}">${esc(o.ref)} · ${esc(o.marca)}</button>`).join("")}</div></div>`:""}
+${opcoesAtuais.length?`<div class="chips">${opcoesAtuais.map((o,i)=>`<button class="bt" data-a="chip" data-i="${i}">${esc(o.ref)} · ${esc(o.marca)}</button>`).join("")}</div>`:""}
 <div><label for="cCor">COR (opcional)</label><input id="cCor" autocomplete="off" autocapitalize="characters"></div>
 <div class="foot"><button class="bt" data-a="camera">Nova foto</button><button class="bp" data-a="buscar">BUSCAR MARCAÇÃO</button></div>`)}
 function naoAchado(lido){
- abrirTela("Resultado da leitura",`<div class="cx" style="border-top:4px solid #B91C1C;padding:26px 20px;text-align:center">${IC_ALERTA}<div style="margin-top:12px;font-size:22px;font-weight:800;color:var(--errf)">NÃO CADASTRADO</div><div style="margin-top:6px">Procure o setor responsável</div></div>
-${lido?`<div class="cx lido"><div><div class="lab">LIDO NA ETIQUETA</div><div style="margin-top:4px">${esc(lido)}</div><div style="font-size:12px;color:var(--mut);margin-top:6px">Nenhuma referência cadastrada bate com essa leitura.</div></div></div>`:""}
-<div class="foot" style="grid-template-columns:1fr 1fr"><button class="bt" data-a="digitar">Digitar referência</button><button class="bp" data-a="camera">Tirar outra foto</button></div>`)}
+ abrirTela("Resultado da busca",`<div class="cx" style="border-top:4px solid #B91C1C;padding:26px 20px;text-align:center">${IC_ALERTA}<div style="margin-top:12px;font-size:22px;font-weight:800;color:var(--errf)">NÃO CADASTRADO</div><div style="margin-top:6px">Procure o setor responsável</div></div>
+${lido?`<div class="cx lido"><div><div class="lab">REFERÊNCIA PROCURADA</div><div style="margin-top:4px">${esc(lido)}</div></div></div>`:""}
+<div class="foot" style="grid-template-columns:1fr 1fr"><button class="bt" data-a="digitar">Digitar de novo</button><button class="bp" data-a="camera">Tirar outra foto</button></div>`)}
 function mostrarErro(msg){abrirTela("Câmera",`<div class="av">${esc(msg)}</div><div class="foot" style="grid-template-columns:1fr"><button class="bp" data-a="voltar">Voltar</button></div>`)}
+/* referência digitada pela pessoa: não precisa confirmar */
 function buscar(refTxt,marca){const k=kr(refTxt||""),rows=k&&porRef.get(k);
- if(!rows){const pr=k.length>=5?grupos(parecidas(new Set([k])),""):[];if(pr.length)corrigir(refTxt,pr,"Não achei essa referência. Veja se é uma destas:");else naoAchado(refTxt);return}
+ if(!rows){naoAchado(refTxt);return}
  let gs=grupos([k],"");if(marca)gs=gs.filter(g=>g.marca===marca);
  if(gs.length>1){corrigir(refTxt,gs,"Essa referência existe em mais de uma marca. Toque na marca certa:");return}
- const g=gs[0],cc=$("cCor")?$("cCor").value.trim():"",pal=cc?palavrasDe(cc):(ultimo?ultimo.pal:new Set()),cor=escolherCor(g.rows,pal);
+ const g=gs[0],cc=$("cCor")?$("cCor").value.trim():"",cor=cc?escolherCor(g.rows,palavrasDe(cc)):(leitura&&leitura.pal?escolherCor(g.rows,leitura.pal):null);
  cor?resultado(g,cor):cores(g)}
 function acao(e){const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a,i=+b.dataset.i;
  if(a==="voltar"||a==="fechar")history.back();
  else if(a==="camera")abrirCamera();
- else if(a==="corrigir")corrigir(atual?atual.ref:"",[]);
- else if(a==="digitar"){ultimaFoto="";corrigir("",[],"Digite a referência que está na etiqueta.")}
+ else if(a==="confirmar"){leitura.cor?resultado(leitura.g,leitura.cor):cores(leitura.g)}
+ else if(a==="corrigir")corrigir(atual?atual.ref:"",[],"Corrija a referência como está na etiqueta.");
+ else if(a==="digitar")corrigir("",[]);
  else if(a==="cor")resultado(atual,atual.rows[i]);
  else if(a==="chip"){const o=opcoesAtuais[i];buscar(o.ref,o.marca)}
  else if(a==="buscar")buscar($("cRef").value,null)}
 tela.addEventListener("click",acao);cam.addEventListener("click",acao);
 tela.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.tagName==="INPUT")buscar($("cRef").value,null)});
 $("fab").onclick=abrirCamera;
-addEventListener("popstate",()=>{if(!aberto)return;aberto=false;pararCamera();tela.classList.remove("on");tela.innerHTML="";ultimaFoto="";ultimo=null;$("fab").hidden=false});
+addEventListener("popstate",()=>{if(!aberto)return;aberto=false;pararCamera();tela.classList.remove("on");tela.innerHTML="";foto=null;leitura=null;$("fab").hidden=false});
 })();
 </script></body></html>
